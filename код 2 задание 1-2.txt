@@ -1,0 +1,87 @@
+import google.generativeai as genai
+import time
+import os
+
+class NewsPromptBuilder:
+    def __init__(self):
+        self._system_role = (
+            "Ты опытный журналист новостной редакции. "
+            "Твоя задача на основе предоставленных фактов написать краткую новостную заметку. "
+            "Строго соблюдай принцип 'перевёрнутой пирамиды': самый важный факт в начале, "
+            "затем второстепенные детали, в конце контекст или справочная информация. "
+            "Придумай заголовок (не более 10 слов), который отражает суть. "
+            "Заметка должна быть связной, без маркированных списков, объём 3-5 предложений. "
+            "Не добавляй комментарии от себя, используй только предоставленные факты."
+        )
+        self._facts = None
+        self._tone = "нейтральный"
+
+    def set_facts(self, facts_list):
+        self._facts = facts_list
+        return self
+
+    def set_tone(self, tone):
+        self._tone = tone
+        return self
+
+    def construct_messages(self):
+        if not self._facts:
+            raise ValueError("Факты не заданы!")
+        facts_text = "\n".join([f"- {fact}" for fact in self._facts])
+        user_prompt = (
+            f"Напиши новостную заметку на основе следующих фактов.\n"
+            f"Тональность: {self._tone}.\n\n"
+            f"Факты:\n{facts_text}\n\n"
+            f"Сначала напиши заголовок (на отдельной строке, начинающейся с 'ЗАГОЛОВОК:'), "
+            f"затем текст заметки."
+        )
+        return [
+            {"role": "system", "content": self._system_role},
+            {"role": "user", "content": user_prompt}
+        ]
+
+try:
+    from google.colab import userdata
+    API_KEY = userdata.get('GOOGLE_API_KEY')
+except ImportError:
+    API_KEY = "КЛЮЧ_API_ЗДЕСЬ"
+
+genai.configure(api_key=API_KEY)
+model = genai.GenerativeModel('gemini-1.5-flash')
+
+def parse_news_response(response_text):
+    lines = response_text.strip().split('\n')
+    if lines[0].startswith('ЗАГОЛОВОК:'):
+        title = lines[0].replace('ЗАГОЛОВОК:', '').strip()
+        body = '\n'.join(lines[1:]).strip()
+    else:
+        title = lines[0]
+        body = '\n'.join(lines[1:]).strip()
+    return title, body
+
+if __name__ == "__main__":
+    facts_example = [
+        "Вчера в центре города произошло ДТП с участием трёх автомобилей.",
+        "Пострадавших нет, водители от госпитализации отказались.",
+        "Причина — несоблюдение дистанции.",
+        "Движение на этом участке было затруднено в течение часа."
+    ]
+
+    builder = NewsPromptBuilder()
+    messages = builder.set_facts(facts_example).set_tone("нейтральный").construct_messages()
+
+    # Склеиваем промпт для Gemini
+    full_prompt = f"{messages[0]['content']}\n\n{messages[1]['content']}"
+
+    print("Отправка запроса к нейросети...")
+    try:
+        response = model.generate_content(full_prompt)
+        title, body = parse_news_response(response.text)
+        
+        print("\n" + "="*40)
+        print(f"ЗАГОЛОВОК: {title}")
+        print("-" * 40)
+        print(f"ТЕКСТ:\n{body}")
+        print("="*40)
+    except Exception as e:
+        print(f"Произошла ошибка: {e}")
